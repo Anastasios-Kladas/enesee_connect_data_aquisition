@@ -1,0 +1,77 @@
+services:
+  mqtt-broker:
+    image: eclipse-mosquitto:latest
+    ports:
+      - "1883:1883"
+    volumes:
+      - ./mosquitto.conf:/mosquitto/config/mosquitto.conf  # Create a minimal conf if needed
+
+  db:
+    image: postgres:14
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: daq_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql
+
+  client:
+    build: ./client
+    depends_on:
+      - mqtt-broker
+    volumes:
+      - ./client/logs:/app/logs
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:latest
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+
+  kafka:
+    image: confluentinc/cp-kafka:latest
+    depends_on:
+      - zookeeper
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+
+  enersee-connect:
+    build: ./enersee-connect
+    depends_on:
+      - mqtt-broker
+      - db
+      - kafka
+
+  test-client:
+    build:
+      context: ./client
+      dockerfile: Dockerfile.test
+    depends_on:
+      - mqtt-broker  # For integration tests if expanded
+    environment:
+      - PYTHONUNBUFFERED=1
+
+  test-enersee-connect:
+    build:
+      context: ./enersee-connect
+      dockerfile: Dockerfile.test
+    depends_on:
+      - mqtt-broker
+      - db
+      - kafka
+    environment:
+      - PYTHONUNBUFFERED=1
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=password
+      - POSTGRES_DB=daq_db
+      - KAFKA_BROKER=kafka:9092
